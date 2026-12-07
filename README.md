@@ -1,0 +1,13 @@
+# Research Notebooks
+
+Standalone, reproducible replications and empirical extensions of public market-research studies using free public data.
+
+## Notebooks
+
+| Study | Topic | Links |
+|---|---|---|
+| [`gold-after-equity-declines`](./gold-after-equity-declines/) | Replication & regime extension of [xdecode.jp](https://xdecode.jp/en/decode-lab/gold-returns-after-equity-declines/) (*"Does Gold Rise After Stocks Fall? One-Day vs. One-Month Declines"*) | [Notebook](./gold-after-equity-declines/gold_after_equity_declines_extension.ipynb) · [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/garcia42/research-notebooks/blob/main/gold-after-equity-declines/gold_after_equity_declines_extension.ipynb) |
+
+---
+
+*For informational and research discussion purposes only; nothing here is investment advice.*
