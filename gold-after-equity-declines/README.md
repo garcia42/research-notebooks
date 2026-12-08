@@ -2,6 +2,8 @@
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/garcia42/research-notebooks/blob/main/gold-after-equity-declines/gold_after_equity_declines_extension.ipynb)
 
+**Full write-up & tables:** [Gold returns after equity declines: replicating 2004–2026 and extending back to 2000](https://plaintape.fund/blog/gold-after-equity-declines/) on [plaintape.fund](https://plaintape.fund/).
+
 Companion notebook to the Decode Lab study on [xdecode.jp](https://xdecode.jp/en/decode-lab/gold-returns-after-equity-declines/) (*"Does Gold Rise After Stocks Fall? One-Day vs. One-Month Declines"*).
 
 ## Contents (`gold_after_equity_declines_extension.ipynb`)
