@@ -31,15 +31,37 @@ DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def _parse_et_timestamps(raw: pd.Series, *, is_daily: bool) -> tuple[pd.Series, pd.Series]:
-    """Parse ISO timestamps (or YYYY-MM-DD date strings for daily CSVs) without UTC day-shift."""
-    as_str = raw.astype(str).str.strip()
-    if is_daily and as_str.map(lambda s: bool(DATE_ONLY_RE.match(s))).all():
-        dates = pd.to_datetime(as_str, format="%Y-%m-%d").dt.date
-        dt_et = pd.to_datetime(as_str, format="%Y-%m-%d").dt.tz_localize("America/New_York")
-        return dt_et, dates
-    dt_utc = pd.to_datetime(raw, utc=True)
-    dt_et = dt_utc.dt.tz_convert("America/New_York")
-    return dt_et, dt_et.dt.date
+    """Parse per-row ISO-8601 tz-aware timestamps (and YYYY-MM-DD dates for daily CSVs) without UTC day-shift."""
+    et_tz = pd.Timestamp("2026-01-01", tz="America/New_York").tz
+    parsed: list[pd.Timestamp] = []
+    dates: list[dt.date] = []
+    for val in raw:
+        if isinstance(val, (pd.Timestamp, dt.datetime)):
+            ts = pd.Timestamp(val)
+            if ts.tzinfo is None:
+                raise ValueError(f"Naive timestamp not allowed (expected timezone-aware ISO-8601): {val!r}")
+            ts_et = ts.tz_convert(et_tz)
+            parsed.append(ts_et)
+            dates.append(ts_et.date())
+            continue
+        s = str(val).strip()
+        if is_daily and DATE_ONLY_RE.match(s):
+            d = dt.date.fromisoformat(s)
+            ts_et = pd.Timestamp(dt.datetime(d.year, d.month, d.day), tz=et_tz)
+            parsed.append(ts_et)
+            dates.append(d)
+            continue
+        iso = s[:-1] + "+00:00" if s.endswith("Z") else s
+        try:
+            py_dt = dt.datetime.fromisoformat(iso)
+        except ValueError as exc:
+            raise ValueError(f"Invalid timestamp {val!r}: expected ISO-8601 with timezone") from exc
+        if py_dt.tzinfo is None:
+            raise ValueError(f"Naive timestamp not allowed (expected timezone-aware ISO-8601): {val!r}")
+        ts_et = pd.Timestamp(py_dt).tz_convert(et_tz)
+        parsed.append(ts_et)
+        dates.append(ts_et.date())
+    return pd.Series(parsed, index=raw.index), pd.Series(dates, index=raw.index)
 
 
 def _normalize_window(df: pd.DataFrame, start: dt.date, end_inclusive: dt.date, *, is_daily: bool) -> pd.DataFrame:
@@ -51,10 +73,12 @@ def _normalize_window(df: pd.DataFrame, start: dt.date, end_inclusive: dt.date, 
     out["dt_et"], out["date_et"] = _parse_et_timestamps(out["dt_et"], is_daily=is_daily)
     for col in ("open", "high", "low", "close"):
         out[col] = pd.to_numeric(out[col], errors="raise")
-    out["volume"] = pd.to_numeric(out["volume"], errors="raise").astype(int)
-    if (out["volume"] < 0).any():
-        raise ValueError("Negative volume encountered in input series")
-    out = out.sort_values("dt_et").drop_duplicates(subset=["dt_et"], keep="last")
+    vol_num = pd.to_numeric(out["volume"], errors="raise")
+    if not np.isfinite(vol_num).all() or (vol_num < 0).any() or (vol_num % 1 != 0).any():
+        raise ValueError("Volume must contain finite, non-negative whole contract counts")
+    out["volume"] = vol_num.astype(int)
+    # Deduplicate before stable sort so later input rows deterministically win on identical timestamps
+    out = out.drop_duplicates(subset=["dt_et"], keep="last").sort_values("dt_et", kind="mergesort")
     out = out[(out["date_et"] >= start) & (out["date_et"] <= end_inclusive)].copy()
     return out
 
@@ -103,6 +127,11 @@ def build_chart(daily: pd.DataFrame, hourly: pd.DataFrame, out_path: Path) -> di
     n_daily_zero = n_daily_all - n_daily_act
     if n_daily_act == 0:
         raise RuntimeError("No active daily OJ=F sessions returned")
+    if d_act["date_et"].min() != DAILY_START or d_act["date_et"].max() != END_DATE:
+        raise RuntimeError(
+            f"Daily window incomplete: got {d_act['date_et'].min()}..{d_act['date_et'].max()}, "
+            f"expected {DAILY_START}..{END_DATE}. Use --local-csv-dir to replay the pinned window."
+        )
 
     d_act["hl_usd"] = (d_act["high"] - d_act["low"]) * MULTIPLIER_USD
     d_med = float(d_act["volume"].median())
@@ -123,10 +152,10 @@ def build_chart(daily: pd.DataFrame, hourly: pd.DataFrame, out_path: Path) -> di
     n_hourly_zero = n_hourly_all - len(h_act)
     if h_act.empty:
         raise RuntimeError("No active hourly OJ=F bars returned")
-    if h_act["date_et"].min() > HOURLY_START + dt.timedelta(days=7):
+    if h_act["date_et"].min() != HOURLY_START or h_act["date_et"].max() != END_DATE:
         raise RuntimeError(
-            f"Hourly window truncated: earliest bar is {h_act['date_et'].min()}, expected near {HOURLY_START}. "
-            "Use --local-csv-dir to replay the pinned window."
+            f"Hourly window incomplete: got {h_act['date_et'].min()}..{h_act['date_et'].max()}, "
+            f"expected {HOURLY_START}..{END_DATE}. Use --local-csv-dir to replay the pinned window."
         )
     h_act["hour_et"] = h_act["dt_et"].dt.hour
     h_act["hl_usd"] = (h_act["high"] - h_act["low"]) * MULTIPLIER_USD
@@ -244,10 +273,12 @@ def build_chart(daily: pd.DataFrame, hourly: pd.DataFrame, out_path: Path) -> di
         f"{d_act['date_et'].min()} to {d_act['date_et'].max()} (Yahoo Finance)",
         fontsize=12.4, fontweight="bold", color="#0f172a", y=0.98,
     )
+    hr13 = next((r for r in hourly_rows if r["hour_et"] == 13), None)
+    hr13_note = f" (13:00 ET conditional on n={hr13['n_active']}/{hr13['n_total']})" if hr13 else ""
     fig.text(
         0.5, 0.012,
         f"Source: public Yahoo Finance continuous front-month OJ=F (ICE FCOJ-A, 15,000 lbs, $150 per cent/lb). "
-        f"Daily panel excludes {n_daily_zero}/{n_daily_all} zero-volume rows; hourly panel excludes {n_hourly_zero}/{n_hourly_all} zero-volume bars (13:00 ET conditional on n=5/41). Informational only.",
+        f"Daily panel excludes {n_daily_zero}/{n_daily_all} zero-volume rows; hourly panel excludes {n_hourly_zero}/{n_hourly_all} zero-volume bars{hr13_note}. Informational only.",
         ha="center", fontsize=7.6, color="#64748b", parse_math=False,
     )
 
