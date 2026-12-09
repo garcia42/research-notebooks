@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch public Yahoo Finance OJ=F volume/range data and render oj_liquidity_profile.png.
 
-Raw Yahoo Finance OHLCV is fetched live and not redistributed in git.
+Raw OHLCV is fetched live (or read via --local-csv-dir) and not redistributed in git.
 End date is pinned to the last completed US session (2026-12-08) for reproducibility.
 """
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import re
 import urllib.request
 from pathlib import Path
 
@@ -22,15 +23,45 @@ HERE = Path(__file__).resolve().parent
 OUT_PNG = HERE / "oj_liquidity_profile.png"
 
 SYMBOL = "OJ=F"
-MULTIPLIER_USD = 150.0  # ICE FCOJ-A: 15,000 lbs, $150 per cent/lb ($7.50 per 0.05 tick)
+MULTIPLIER_USD = 150.0  # ICE FCOJ-A: 15,000 lbs, $150 per cent/lb ($7.50 per 0.05-cent tick)
 DAILY_START = dt.date(2025, 12, 9)
 END_DATE = dt.date(2026, 12, 8)  # Last completed US session
-HOURLY_START = dt.date(2026, 10, 12)  # ~40 completed US trading days inside Yahoo's 60d 1h window
+HOURLY_START = dt.date(2026, 10, 12)  # Completed hourly window inside provider retention
+DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _parse_et_timestamps(raw: pd.Series, *, is_daily: bool) -> tuple[pd.Series, pd.Series]:
+    """Parse ISO timestamps (or YYYY-MM-DD date strings for daily CSVs) without UTC day-shift."""
+    as_str = raw.astype(str).str.strip()
+    if is_daily and as_str.map(lambda s: bool(DATE_ONLY_RE.match(s))).all():
+        dates = pd.to_datetime(as_str, format="%Y-%m-%d").dt.date
+        dt_et = pd.to_datetime(as_str, format="%Y-%m-%d").dt.tz_localize("America/New_York")
+        return dt_et, dates
+    dt_utc = pd.to_datetime(raw, utc=True)
+    dt_et = dt_utc.dt.tz_convert("America/New_York")
+    return dt_et, dt_et.dt.date
+
+
+def _normalize_window(df: pd.DataFrame, start: dt.date, end_inclusive: dt.date, *, is_daily: bool) -> pd.DataFrame:
+    required = ["dt_et", "open", "high", "low", "close", "volume"]
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        raise ValueError(f"Missing required column(s): {missing}")
+    out = df[required].dropna().copy()
+    out["dt_et"], out["date_et"] = _parse_et_timestamps(out["dt_et"], is_daily=is_daily)
+    for col in ("open", "high", "low", "close"):
+        out[col] = pd.to_numeric(out[col], errors="raise")
+    out["volume"] = pd.to_numeric(out["volume"], errors="raise").astype(int)
+    if (out["volume"] < 0).any():
+        raise ValueError("Negative volume encountered in input series")
+    out = out.sort_values("dt_et").drop_duplicates(subset=["dt_et"], keep="last")
+    out = out[(out["date_et"] >= start) & (out["date_et"] <= end_inclusive)].copy()
+    return out
 
 
 def _fetch_yahoo_chart(symbol: str, interval: str, start: dt.date, end_inclusive: dt.date) -> pd.DataFrame:
     p1 = int(dt.datetime(start.year, start.month, start.day, tzinfo=dt.timezone.utc).timestamp())
-    end_excl = end_inclusive + dt.timedelta(days=2)  # pad 1 day for UTC/ET offset, filtered strictly below
+    end_excl = end_inclusive + dt.timedelta(days=2)  # pad for UTC/ET offset; filtered strictly in _normalize_window
     p2 = int(dt.datetime(end_excl.year, end_excl.month, end_excl.day, tzinfo=dt.timezone.utc).timestamp())
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?period1={p1}&period2={p2}&interval={interval}"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -41,27 +72,23 @@ def _fetch_yahoo_chart(symbol: str, interval: str, start: dt.date, end_inclusive
         raise RuntimeError(f"Yahoo Finance returned empty chart data for {symbol} ({interval})")
     res = results[0]
     q = res["indicators"]["quote"][0]
-    df = pd.DataFrame({
+    raw = pd.DataFrame({
         "dt_et": pd.to_datetime(res["timestamp"], unit="s", utc=True).tz_convert("America/New_York"),
         "open": q["open"],
         "high": q["high"],
         "low": q["low"],
         "close": q["close"],
         "volume": q["volume"],
-    }).dropna(subset=["open", "high", "low", "close", "volume"])
-    df["date_et"] = df["dt_et"].dt.date
-    df = df[(df["date_et"] >= start) & (df["date_et"] <= end_inclusive)].copy()
-    df["volume"] = df["volume"].astype(int)
-    return df
+    })
+    return _normalize_window(raw, start, end_inclusive, is_daily=(interval == "1d"))
 
 
 def load_data(local_csv_dir: Path | None) -> tuple[pd.DataFrame, pd.DataFrame]:
     if local_csv_dir is not None:
-        daily = pd.read_csv(local_csv_dir / "oj_daily.csv", parse_dates=["dt_et"])
-        daily["date_et"] = pd.to_datetime(daily["date_et"], utc=True).dt.tz_convert("America/New_York").dt.date
-        hourly = pd.read_csv(local_csv_dir / "oj_hourly.csv", parse_dates=["dt_et"])
-        hourly["dt_et"] = pd.to_datetime(hourly["dt_et"], utc=True).dt.tz_convert("America/New_York")
-        hourly["date_et"] = hourly["dt_et"].dt.date
+        daily_raw = pd.read_csv(local_csv_dir / "oj_daily.csv")
+        hourly_raw = pd.read_csv(local_csv_dir / "oj_hourly.csv")
+        daily = _normalize_window(daily_raw, DAILY_START, END_DATE, is_daily=True)
+        hourly = _normalize_window(hourly_raw, HOURLY_START, END_DATE, is_daily=False)
         return daily, hourly
     daily = _fetch_yahoo_chart(SYMBOL, "1d", DAILY_START, END_DATE)
     hourly = _fetch_yahoo_chart(SYMBOL, "1h", HOURLY_START, END_DATE)
@@ -92,10 +119,15 @@ def build_chart(daily: pd.DataFrame, hourly: pd.DataFrame, out_path: Path) -> di
     # Hourly stats (US session hours 08:00-13:59 ET)
     h_us = hourly[hourly["dt_et"].dt.hour.between(8, 13)].copy()
     n_hourly_all = len(h_us)
-    n_hourly_zero = int((h_us["volume"] == 0).sum())
     h_act = h_us[h_us["volume"] > 0].copy()
+    n_hourly_zero = n_hourly_all - len(h_act)
     if h_act.empty:
         raise RuntimeError("No active hourly OJ=F bars returned")
+    if h_act["date_et"].min() > HOURLY_START + dt.timedelta(days=7):
+        raise RuntimeError(
+            f"Hourly window truncated: earliest bar is {h_act['date_et'].min()}, expected near {HOURLY_START}. "
+            "Use --local-csv-dir to replay the pinned window."
+        )
     h_act["hour_et"] = h_act["dt_et"].dt.hour
     h_act["hl_usd"] = (h_act["high"] - h_act["low"]) * MULTIPLIER_USD
 
@@ -125,8 +157,9 @@ def build_chart(daily: pd.DataFrame, hourly: pd.DataFrame, out_path: Path) -> di
     )
     fig.patch.set_facecolor("#ffffff")
 
-    # Left panel: Daily volume distribution (active sessions)
-    bin_edges = np.arange(0, max(2600, int(d_act["volume"].max() // 100 + 2) * 100), 100)
+    # Left panel: Daily volume distribution (active sessions); axis spans full bin range (zero hidden tail)
+    max_edge = max(2600, int(d_act["volume"].max() // 100 + 2) * 100)
+    bin_edges = np.arange(0, max_edge + 1, 100)
     counts, edges = np.histogram(d_act["volume"], bins=bin_edges)
     centers = 0.5 * (edges[:-1] + edges[1:])
     bar_colors = ["#1e3a5f" if c < 1000 else "#94a3b8" for c in centers]
@@ -137,7 +170,7 @@ def build_chart(daily: pd.DataFrame, hourly: pd.DataFrame, out_path: Path) -> di
 
     ymax1 = max(counts) * 1.38
     ax1.set_ylim(0, ymax1)
-    ax1.set_xlim(0, min(2600, edges[-1]))
+    ax1.set_xlim(0, edges[-1])
     ax1.grid(axis="y", zorder=0)
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
@@ -168,7 +201,10 @@ def build_chart(daily: pd.DataFrame, hourly: pd.DataFrame, out_path: Path) -> di
 
     # Right panel: Hourly volume by US session hour (ET)
     xs = np.arange(len(hourly_rows))
-    xlabels = [f"{r['hour_et']:02d}:00\n(n={r['n_active']})" for r in hourly_rows]
+    xlabels = [
+        f"{r['hour_et']:02d}:00\n(n={r['n_active']}/{r['n_total']})" if r["n_active"] < r["n_total"] else f"{r['hour_et']:02d}:00\n(n={r['n_active']})"
+        for r in hourly_rows
+    ]
     meds = np.array([r["med_vol"] for r in hourly_rows])
     means = np.array([r["mean_vol"] for r in hourly_rows])
     p25s = np.array([r["p25_vol"] for r in hourly_rows])
@@ -181,10 +217,16 @@ def build_chart(daily: pd.DataFrame, hourly: pd.DataFrame, out_path: Path) -> di
     ymax2 = max(p75s.max(), means.max()) * 1.42
     for i, m in enumerate(meds):
         lbl = f"{m:.1f}" if abs(m - round(m)) > 1e-6 else f"{m:.0f}"
-        ax2.text(i, max(p75s[i], means[i]) + ymax2 * 0.025, lbl, ha="center", va="bottom", fontsize=8.4, fontweight="bold", color="#0f766e")
+        # Anchor median label directly below the teal median dot so it is never confused with the P75 bar top
+        ax2.text(
+            i, m - ymax2 * 0.045, lbl,
+            ha="center", va="top", fontsize=8.2, fontweight="bold", color="#0f766e",
+            bbox={"boxstyle": "round,pad=0.15", "fc": "#ffffff", "ec": "none", "alpha": 0.85},
+            zorder=5,
+        )
 
     ax2.set_xticks(xs)
-    ax2.set_xticklabels(xlabels, fontsize=8.8)
+    ax2.set_xticklabels(xlabels, fontsize=8.5)
     ax2.set_ylim(0, ymax2)
     ax2.grid(axis="y", zorder=0)
     ax2.spines["top"].set_visible(False)
@@ -204,9 +246,9 @@ def build_chart(daily: pd.DataFrame, hourly: pd.DataFrame, out_path: Path) -> di
     )
     fig.text(
         0.5, 0.012,
-        f"Source: public Yahoo Finance continuous front-month OJ=F (ICE FCOJ-A, 15,000 lbs, $150/pt). "
-        f"Daily panel excludes {n_daily_zero}/{n_daily_all} zero-volume feed rows; hourly panel excludes {n_hourly_zero}/{n_hourly_all} zero-volume bars. Informational only.",
-        ha="center", fontsize=7.9, color="#64748b", parse_math=False,
+        f"Source: public Yahoo Finance continuous front-month OJ=F (ICE FCOJ-A, 15,000 lbs, $150 per cent/lb). "
+        f"Daily panel excludes {n_daily_zero}/{n_daily_all} zero-volume rows; hourly panel excludes {n_hourly_zero}/{n_hourly_all} zero-volume bars (13:00 ET conditional on n=5/41). Informational only.",
+        ha="center", fontsize=7.6, color="#64748b", parse_math=False,
     )
 
     plt.tight_layout(rect=(0, 0.045, 1, 0.93))
@@ -248,8 +290,11 @@ def build_chart(daily: pd.DataFrame, hourly: pd.DataFrame, out_path: Path) -> di
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--local-csv-dir", type=Path, default=None, help="Optional offline dir with oj_daily.csv & oj_hourly.csv")
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Offline CSV schema for --local-csv-dir: oj_daily.csv & oj_hourly.csv with columns dt_et,open,high,low,close,volume (ISO-8601 tz-aware timestamps; YYYY-MM-DD also accepted for oj_daily.csv).",
+    )
+    parser.add_argument("--local-csv-dir", type=Path, default=None, help="Optional offline dir containing oj_daily.csv & oj_hourly.csv")
     args = parser.parse_args()
     daily, hourly = load_data(args.local_csv_dir)
     summary = build_chart(daily, hourly, OUT_PNG)

@@ -1,12 +1,12 @@
 # ICE Orange Juice (`OJ=F`) Public Liquidity Profile
 
-Reproducible empirical snapshot of **front-month ICE FCOJ-A (`OJ=F`) daily and hourly contract volume** and intraday bar ranges using **free public Yahoo Finance data** (`2025-12-09` to `2026-12-08`, pinned to the last completed US session).
+Reproducible empirical snapshot of **front-month ICE FCOJ-A (`OJ=F`) daily and hourly contract volume** and same-bar intraday ranges using **free public Yahoo Finance data** (`2025-12-09` to `2026-12-08`, pinned to the last completed US session).
 
 ![ICE Orange Juice Public Liquidity Profile](oj_liquidity_profile.png)
 
 ## Key Observations
 
-ICE FCOJ-A (`15,000 lbs`, `$150` per cent/lb, `$7.50` per `0.05`-cent tick) is one of the thinnest listed US futures markets:
+Contract specifications for ICE FCOJ-A: `15,000 lbs`, **`$150` per cent/lb**, `$7.50` per `0.05`-cent tick, regular trading hours `08:00–14:00 ET`.
 
 ### 1. Daily Volume & Intraday Range (`2025-12-09` to `2026-12-08`)
 
@@ -31,7 +31,7 @@ Across `251` returned Yahoo Finance `OJ=F` daily rows (`22` zero-volume feed row
 Across `245` returned US-session (`08:00–13:59 ET`) hourly bars (`36` zero-volume bars, all in the `13:00 ET` closing hour; **`209` active hourly bars** with `volume > 0`):
 
 - **Overall active hourly bars (`n = 209`):** Median **`165`** contracts/hr, Mean **`190.8`** contracts/hr, IQR **`113–237`**, P10 **`76`**.
-- **Thin-bar share:** **`37 / 209` (`17.7%`)** of active hourly bars (`29.8%` across all `245` bars including zero-volume closing bars) traded **under `100` contracts**; median single-hour High–Low range was **`$337.50`**.
+- **Thin-bar share:** **`37 / 209` (`17.7%`)** of active hourly bars (`29.8%` across all `245` returned bars including zero-volume closing bars) **reported fewer than `100` contracts**; median single-hour High–Low range was **`$337.50`**.
 
 | Hour Start (ET) | Active / Total Bars | P25 Vol | Median Vol | Mean Vol | P75 Vol | Median Bar H–L (USD) |
 |---|---:|---:|---:|---:|---:|---:|
@@ -42,20 +42,22 @@ Across `245` returned US-session (`08:00–13:59 ET`) hourly bars (`36` zero-vol
 | `12:00` | `41 / 41` | `90.0` | `124.0` | `151.0` | `176.0` | `$210.00` |
 | `13:00`* | `5 / 41` | `130.0` | `149.0` | `198.4` | `287.0` | `$150.00` |
 
-*\*Note on `13:00 ET`: ICE FCOJ regular hours close at `14:00 ET`; Yahoo Finance reports `volume = 0` on `36` of `41` `13:00 ET` bars in this window (while `08:00–12:00 ET` are `204 / 204` non-zero).*
+*\*Conditional on the `5` positive-volume bars in Yahoo's feed: ICE FCOJ regular hours close at `14:00 ET`, and `36` of `41` `13:00 ET` bars reported `volume = 0` (whereas `08:00–12:00 ET` were `204 / 204` non-zero).*
 
 ## Methodology & Data Caveats
 
-- **Free public source only:** Fetches Yahoo Finance continuous front-month `OJ=F` live via `build_oj_liquidity.py`; raw Yahoo OHLCV is not redistributed in git.
-- **No overnight-gap statistics:** Yahoo's continuous `OJ=F` series is unadjusted across front-month contract rolls, so overnight open-to-prior-close gaps include roll jumps. Only same-bar volume and same-bar High–Low ranges are reported.
-- **Continuous-contract feed caveats:** Yahoo's `OJ=F` volume reflects front-month activity only (not total open interest or back-month volume) and includes occasional zero-volume / low-volume roll-transition rows (`22/251` daily rows had `volume = 0` and are excluded from active-session quantiles).
-- **Hourly window retention:** Yahoo Finance serves `1h` bars over a rolling ~60-day window; pass `--local-csv-dir` for offline reproduction once `2026-10-12` ages out of Yahoo's rolling window.
+- **Public data source & offline hook:** Fetches public Yahoo Finance `OJ=F` live via `build_oj_liquidity.py` (matching the other studies in this repository) or reads user-supplied CSVs via `--local-csv-dir`. Raw OHLCV is not redistributed in git.
+- **No overnight-gap statistics:** Only same-bar volume and same-bar High–Low ranges are computed, avoiding any potential front-month contract-roll discontinuities between prior close and next open.
+- **Continuous-contract feed caveats:** `OJ=F` reflects a single continuous front-month feed rather than contract-by-contract exchange totals or total open interest. Both the `22` zero-volume rows and the `18`-day `0–100` contract spike in the daily histogram may include delivery-period or late-roll stub sessions (ICE FCOJ has 6 expirations/year) after active trading has migrated to the next contract month, which can pull down left-tail quantiles (`P10`, `< 500` share).
+- **Hourly window retention:** Public `1h` history retention is provider-dependent; if the pinned `2026-10-12` start date ages out of Yahoo's rolling window, `build_oj_liquidity.py` fails fast rather than silently truncating, and supports offline replay via `--local-csv-dir`.
 
 ## Reproduce
 
 ```bash
 python3 oj-liquidity-observations/build_oj_liquidity.py
 ```
+
+For offline replay, pass `--local-csv-dir <DIR>` containing `oj_daily.csv` and `oj_hourly.csv` with columns `dt_et,open,high,low,close,volume` (ISO-8601 timezone-aware timestamps, e.g. `2026-10-12T08:00:00-04:00`; `YYYY-MM-DD` date strings are also accepted for `oj_daily.csv`). Both live and offline paths apply the exact same `[2025-12-09, 2026-12-08]` / `[2026-10-12, 2026-12-08]` Eastern-time date bounds.
 
 Only standard Python libraries (`pandas`, `numpy`, `matplotlib`) — no API keys and no proprietary datasets.
 
