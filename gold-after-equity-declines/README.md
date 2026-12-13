@@ -18,6 +18,8 @@ Companion notebook to the Decode Lab study on [xdecode.jp](https://xdecode.jp/en
 
 Only standard Python libraries (`requests`, `pandas`, `numpy`, `scipy`, `matplotlib`) — no API keys and no proprietary datasets.
 
+*Optional research updates: all code and data remain free without signup; follow [Plaintape on Substack](https://plaintape.substack.com) for email notices on new studies.*
+
 ---
 
 *For informational and research discussion purposes only; nothing here is investment advice.*
