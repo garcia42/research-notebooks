@@ -18,7 +18,7 @@ When a volatility-targeted systematic portfolio enforces a minimum-volatility fl
 
 Only standard Python libraries (`requests`, `pandas`, `numpy`, `matplotlib`) — no API keys and no proprietary datasets.
 
-*Optional research updates: all code and data remain free without signup; follow [Plaintape on Substack](https://plaintape.substack.com) for email notices on new studies.*
+*Optional research updates: all code and data remain free without signup; subscribe to [Plaintape on Substack](https://plaintape.substack.com) for email notices on new studies.*
 
 ---
 

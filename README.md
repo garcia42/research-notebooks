@@ -12,7 +12,7 @@ Standalone, reproducible replications and empirical extensions of public market-
 
 ## Research updates
 
-All notebooks, scripts, and data pipelines in this repository are free to read and run without signing up. For optional email updates when new empirical studies or follow-ups publish, you can follow [Plaintape on Substack](https://plaintape.substack.com) or browse articles on [plaintape.fund](https://plaintape.fund/blog/).
+All notebooks, scripts, and data pipelines in this repository are free to read and run without signing up. For optional email updates when new empirical studies or follow-ups publish, you can subscribe to [Plaintape on Substack](https://plaintape.substack.com) or browse articles on [plaintape.fund](https://plaintape.fund/blog/).
 
 ---
 
