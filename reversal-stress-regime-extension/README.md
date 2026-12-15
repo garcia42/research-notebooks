@@ -56,7 +56,7 @@ Extends Delphic Alpha's [*Lesson of the Week #9: Reversal and the Price of Liqui
 ## Files
 
 * [`reversal_stress_regime_extension.ipynb`](./reversal_stress_regime_extension.ipynb): executed notebook. It runs top to bottom in Colab: it installs `yfinance`, embeds the library, and draws every table and chart.
-* [`run_study.py`](./run_study.py): standalone script (`python run_study.py`) that writes `results/*.csv`, `results/data_manifest.json` and the two charts.
+* [`run_study.py`](./run_study.py): standalone script (`python run_study.py`) that writes `results/*.csv` (git-ignored; regenerated on each run), `results/data_manifest.json` and the two charts.
 * [`test_run_study.py`](./test_run_study.py): 17 unit tests on synthetic data. They check no look-ahead (rewriting the future leaves signals, volatility and cut-offs unchanged; causal cut-offs exclude day *t*; returns are earned at *t+1* / *t+2*), the exact weight and drift-adjusted turnover arithmetic, weekly rebalance timing, frozen train/test cut-offs, HAC *t*-statistics, and that the notebook embeds `run_study.py` verbatim. Run with `python -m pytest test_run_study.py -q`.
 * [`charts/sharpe_by_regime_scheme.png`](./charts/sharpe_by_regime_scheme.png): regime Sharpe by look-back for all six cut-off schemes.
 * [`charts/eras_and_costs.png`](./charts/eras_and_costs.png): 5-day cumulative return, stress-era Sharpe, and net-of-cost Sharpe for daily vs weekly and all-days vs stressed-only.
