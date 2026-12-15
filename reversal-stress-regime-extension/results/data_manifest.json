@@ -1,0 +1,39 @@
+{
+  "source": "Yahoo Finance via yfinance, auto_adjust=True (adjusted close)",
+  "tickers": [
+    "XLB",
+    "XLE",
+    "XLF",
+    "XLI",
+    "XLK",
+    "XLP",
+    "XLU",
+    "XLV",
+    "XLY",
+    "SPY"
+  ],
+  "first_date": "2000-01-03",
+  "last_date": "2026-12-14",
+  "n_trading_days": 6778,
+  "n_missing_values": 0,
+  "unchanged_close_days": {
+    "XLB": 72,
+    "XLE": 44,
+    "XLF": 94,
+    "XLI": 63,
+    "XLK": 75,
+    "XLP": 125,
+    "XLU": 82,
+    "XLV": 80,
+    "XLY": 61,
+    "SPY": 21
+  },
+  "schemes": {
+    "a1 fixed 10/15%, 2015-26": "Delphic Alpha's fixed 10% / 15% cut-offs",
+    "a2 IS terciles, 2015-26": "2015-26 terciles 10.2% / 15.5%",
+    "b IS terciles, 2000-26": "2000-26 terciles 10.8% / 17.0%",
+    "c causal expanding, 2002-26": "terciles of vol[2000 .. t-1]",
+    "d causal rolling 5y, 2002-26": "terciles of last <=1,260 days of vol[.. t-1]\n(expanding until 1,260 exist, early 2005)",
+    "e train 2000-14 -> test 2015-26": "frozen 2000-14 terciles 11.5% / 18.0%"
+  }
+}
