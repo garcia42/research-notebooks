@@ -94,7 +94,12 @@ def download_prices(start: str = START, end: str = END_EXCLUSIVE) -> pd.DataFram
 
 
 def validate_prices(prices: pd.DataFrame) -> pd.DataFrame:
-    """Fail closed on any missing day, non-positive price or calendar disorder."""
+    """Fail closed on a missing ticker or cell, non-positive price or index disorder.
+
+    Checks cross-ticker alignment on the rows Yahoo returns; it does not check
+    them against an exchange calendar (a session missing from all ten series
+    would pass and its return would fold into the next day's).
+    """
     missing = [c for c in SECTORS + [MARKET] if c not in prices.columns]
     if missing:
         raise ValueError(f"missing tickers: {missing}")
@@ -145,7 +150,10 @@ def simulate(weights: pd.DataFrame, returns: pd.DataFrame, rebalance_every: int 
     Row ``t`` of the output holds ``turnover`` traded at close ``t`` and
     ``gross``, the return earned on those holdings over the next interval:
     ``t -> t+1`` (exec_lag=0) or ``t+1 -> t+2`` (exec_lag=1, i.e. the trade
-    decided at close ``t`` is only filled at close ``t+1``).
+    decided at close ``t`` is only filled at close ``t+1``). With exec_lag=1
+    the ``turnover`` column is NOT lag-adjusted (it is the unlagged book's);
+    lagged books are used for gross returns only, never for costs.
+    A live day with no valid target (all signals tied) trades nothing.
     """
     w = weights.to_numpy(dtype=float)
     r = returns[SECTORS].reindex(weights.index).to_numpy(dtype=float)
@@ -168,10 +176,25 @@ def simulate(weights: pd.DataFrame, returns: pd.DataFrame, rebalance_every: int 
             since += 1
         else:
             held = drifted
+            if live:
+                turnover[t] = 0.0
         nxt = t + 1 + exec_lag
         if live and nxt < n:
             gross[t] = float(held @ np.nan_to_num(r[nxt]))
     out = pd.DataFrame({"turnover": turnover, "gross": gross}, index=weights.index)
+    return out
+
+
+def stressed_only_weights(weights: pd.DataFrame, labels: pd.Series) -> pd.DataFrame:
+    """Target ``w`` on days labelled stressed, 0 on calm/mid, NaN where unknown.
+
+    The daily book is therefore flat on every non-stressed day. A weekly
+    simulation of these targets only looks at the label on its rebalance days
+    and drifts in between, so it can carry a stressed-day book into calm days.
+    """
+    labels = labels.reindex(weights.index)
+    out = weights.where(labels == "stressed", 0.0)
+    out.loc[weights.isna().any(axis=1) | labels.isna()] = np.nan
     return out
 
 
@@ -224,7 +247,7 @@ def _window(labels: pd.Series, start, end) -> pd.Series:
 
 
 def regime_schemes(vol: pd.Series) -> dict:
-    """The five cut-off schemes. Each value: (labels, start, end, description).
+    """The six cut-off rows (five scheme families; a has two rows). Each value: (labels, start, end, description).
 
     Labels are NaN outside each scheme's evaluation window, so e.g. the causal
     schemes carry no label during the 2000-2001 warm-up and the frozen
@@ -238,7 +261,7 @@ def regime_schemes(vol: pd.Series) -> dict:
     rol = rolling_cutoffs(vol)
     raw = {
         "a1 fixed 10/15%, 2015-26": (classify(vol, *FIXED_CUTS), TEST_START, end,
-                                    "Delphic Alpha's fixed 10% / 15% cut-offs"),
+                                    "Delphic Alpha's fixed 10% / 15% levels"),
         "a2 IS terciles, 2015-26": (classify(vol, *is15), TEST_START, end,
                                    f"2015-26 terciles {is15[0]:.1%} / {is15[1]:.1%}"),
         "b IS terciles, 2000-26": (classify(vol, *full), None, end,
@@ -279,8 +302,13 @@ def nw_tstat(x: pd.Series, lags: int = 10) -> float:
 
 
 def nw_diff_tstat(x: pd.Series, a: pd.Series, b: pd.Series, lags: int = 10) -> float:
-    """HAC t-stat of mean(x | a) - mean(x | b) via OLS on [1{a}, 1{b}] (others dropped)."""
-    keep = (a | b) & x.notna()
+    """HAC t-stat of mean(x | a) - mean(x | b) via OLS on [1{a}, 1{b}].
+
+    Days in neither group stay in the series with zero regressors (so zero
+    score), which keeps the Bartlett lags in trading days rather than in
+    retained observations.
+    """
+    keep = x.notna()
     y = x[keep].to_numpy(dtype=float)
     X = np.column_stack([a[keep].to_numpy(dtype=float), b[keep].to_numpy(dtype=float)])
     n = len(y)
@@ -295,7 +323,8 @@ def nw_diff_tstat(x: pd.Series, a: pd.Series, b: pd.Series, lags: int = 10) -> f
         S += (1 - k / (lags + 1)) * (g + g.T)
     V = xtx_inv @ S @ xtx_inv
     c = np.array([1.0, -1.0])
-    return float(c @ beta / np.sqrt(c @ V @ c))
+    var = float(c @ V @ c)
+    return float(c @ beta / np.sqrt(var)) if var > 0 else float("nan")
 
 
 def regime_table(ret: pd.Series, labels: pd.Series, start=None, end=None) -> pd.DataFrame:
@@ -396,7 +425,8 @@ def run_all(prices: pd.DataFrame) -> dict:
         era_rows.append({
             "era": name, "days": len(x), "sharpe": sharpe(x), "ann_ret_%": x.mean() * ANN * 100,
             "sum_daily_ret_%": x.sum() * 100, "nw_t": nw_tstat(x),
-            "stressed_share_%": (lab == "stressed").mean() * 100,
+            "stressed_share_%": (lab.dropna() == "stressed").mean() * 100,
+            "n_unlabelled": int(lab.isna().sum()),
             "sharpe_stressed_days": sharpe(x[lab == "stressed"]),
             "sharpe_calm_days": sharpe(x[lab == "calm"]),
             "n_stressed": int((lab == "stressed").sum()), "n_calm": int((lab == "calm").sum()),
@@ -407,12 +437,11 @@ def run_all(prices: pd.DataFrame) -> dict:
     regime_bps = causal.map(REGIME_COST_BPS)
     cost_rows = []
     for L in LOOKBACKS:
-        stress_w = weights[L].where(causal == "stressed", 0.0)
-        stress_w.loc[weights[L].isna().any(axis=1) | causal.isna()] = np.nan
+        stress_w = stressed_only_weights(weights[L], causal)
         variants = {
             "daily": books[L], "weekly": weekly[L],
             "daily, stressed-only": simulate(stress_w, rets),
-            "weekly, stressed-only": simulate(stress_w, rets, rebalance_every=5),
+            "weekly, stress checked weekly": simulate(stress_w, rets, rebalance_every=5),
         }
         for vname, bk in variants.items():
             b = bk.loc[CAUSAL_START:].dropna()
@@ -462,7 +491,7 @@ def chart_regimes(res: dict, path: str | Path | None = None):
     for ax in axes[:, 0]:
         ax.set_ylabel("annualized Sharpe (gross, t→t+1)")
     axes[0, 0].legend(fontsize=8, loc="lower left", ncol=2)
-    fig.suptitle("Sector-ETF short-term reversal by prior-month SPY volatility regime: "
+    fig.suptitle("Sector-ETF short-term reversal by trailing 21-day SPY volatility regime: "
                  "in-sample vs. strictly causal cut-offs", fontsize=12)
     fig.text(0.5, 0.005, "Hypothetical, gross of costs. Nine Select Sector SPDRs, rank-weighted "
              "dollar-neutral, Yahoo adjusted closes. HYPOTHETICAL RESULTS HAVE INHERENT "
@@ -516,7 +545,9 @@ def chart_eras_costs(res: dict, path: str | Path | None = None):
     ax.set_xticks(x, labels)
     ax.set_ylabel("annualized Sharpe")
     ax.set_title("5-day reversal net of costs, 2002-2026", fontsize=10)
-    ax.legend(fontsize=7.5, loc="lower left")
+    top = np.nanmax(c.loc[:, cols].to_numpy())
+    ax.set_ylim(top=top + 0.35)
+    ax.legend(fontsize=7.5, loc="upper center", ncol=2)
     fig.text(0.5, -0.02, "Hypothetical results; costs = bps x dollars traded (flat, or 2/5/10 bps by causal regime). "
              "HYPOTHETICAL RESULTS HAVE INHERENT LIMITATIONS (CFTC Rule 4.41).",
              ha="center", fontsize=7.5, color="#555")
@@ -526,20 +557,29 @@ def chart_eras_costs(res: dict, path: str | Path | None = None):
     return fig
 
 
+def write_outputs(res: dict, out_dir: str | Path) -> None:
+    """Write results/*.csv, results/data_manifest.json and charts/*.png from one run."""
+    import matplotlib.pyplot as plt
+
+    out_dir = Path(out_dir)
+    (out_dir / "charts").mkdir(exist_ok=True)
+    (out_dir / "results").mkdir(exist_ok=True)
+    for key in ("unconditional", "regime", "same_window", "concentration", "eras", "costs"):
+        res[key].round(4).to_csv(out_dir / "results" / f"{key}.csv")
+    (out_dir / "results" / "data_manifest.json").write_text(
+        json.dumps({**res["manifest"], "schemes": res["schemes"]}, indent=2) + "\n")
+    for fn, name in ((chart_regimes, "sharpe_by_regime_scheme.png"),
+                     (chart_eras_costs, "eras_and_costs.png")):
+        plt.close(fn(res, out_dir / "charts" / name))
+
+
 # ---------------------------------------------------------------- CLI
 
 
 def main() -> None:
     here = Path(__file__).resolve().parent
-    (here / "charts").mkdir(exist_ok=True)
-    (here / "results").mkdir(exist_ok=True)
     res = run_all(download_prices())
-    for key in ("unconditional", "regime", "same_window", "concentration", "eras", "costs"):
-        res[key].round(4).to_csv(here / "results" / f"{key}.csv")
-    (here / "results" / "data_manifest.json").write_text(
-        json.dumps({**res["manifest"], "schemes": res["schemes"]}, indent=2) + "\n")
-    chart_regimes(res, here / "charts" / "sharpe_by_regime_scheme.png")
-    chart_eras_costs(res, here / "charts" / "eras_and_costs.png")
+    write_outputs(res, here)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     log = logging.getLogger("run_study")
     with pd.option_context("display.width", 160, "display.max_columns", 20):
