@@ -25,18 +25,18 @@ Extends Delphic Alpha's [*Lesson of the Week #9: Reversal and the Price of Liqui
 
 | Scheme | Window | Calm | Mid | Stressed | Stressed − calm HAC *t* | Look-backs with stressed > calm |
 |---|---|---:|---:|---:|---:|:---:|
-| (a1) fixed 10% / 15% | 2015–26 | −0.14 | −0.48 | −0.07 | 0.02 [−0.25, 0.77] | 4 / 5 |
+| (a1) fixed 10% / 15% | 2015–26 | −0.14 | −0.47 | −0.07 | 0.02 [−0.25, 0.77] | 4 / 5 |
 | (a2) in-sample terciles | 2015–26 | −0.47 | −0.42 | 0.08 | 0.62 [0.14, 1.06] | 5 / 5 |
 | (b) in-sample terciles | 2000–26 | −0.55 | 0.18 | 0.97 [0.97, 1.36] | 3.59 [3.59, 4.38] | 5 / 5 |
 | **(c) causal expanding** | 2002–26 | −0.40 | 0.05 | **0.93 [0.91, 1.40]** | **2.74 [2.52, 3.61]** | **5 / 5** |
 | (d) causal rolling 5y | 2002–26 | −0.00 | −0.58 | 0.85 [0.76, 1.36] | 2.32 [2.29, 3.66] | 5 / 5 |
-| **(e) frozen 2000–14 → test** | 2015–26 | −0.54 | −0.54 | **0.40 [0.20, 0.53]** | **1.15 [0.61, 1.36]** | **5 / 5** |
+| **(e) frozen 2000–14 → test** | 2015–26 | −0.54 | −0.53 | **0.40 [0.20, 0.53]** | **1.15 [0.61, 1.36]** | **5 / 5** |
 
 | | Value |
 |---|---|
 | Unconditional Sharpe, 2000–26 (all look-backs) | 0.37 – 0.57 |
 | Unconditional Sharpe, 2015–26 (all look-backs) | −0.20 – 0.16 (5-day: −0.20) |
-| 5-day, one-day execution lag (*t+1* → *t+2*), 2000–26 | 0.56 (vs 0.37 at *t* → *t+1*) |
+| 5-day, one-day execution lag (*t+1* → *t+2*), 2000–26 | 0.55 (vs 0.37 at *t* → *t+1*) |
 | 5-day, lagged, causal (c): stressed / calm / HAC *t* | 0.72 / 0.16 / 1.59 (vs 2.74 unlagged; 1-day look-back: −0.01) |
 | 5-day, causal stressed Sharpe excluding 2008–09 | 0.60 (from 0.93; HAC *t* 2.74 → 1.70) |
 | 5-day by era: 2000–02 / 2008–09 / 2011 / 2015–19 / 2020 / 2022 / 2023–26 | 1.24 / 1.43 / 0.07 / −0.32 / 0.70 / **−1.42** / 0.04 |

@@ -188,13 +188,15 @@ def simulate(weights: pd.DataFrame, returns: pd.DataFrame, rebalance_every: int 
 def stressed_only_weights(weights: pd.DataFrame, labels: pd.Series) -> pd.DataFrame:
     """Target ``w`` on days labelled stressed, 0 on calm/mid, NaN where unknown.
 
-    The daily book is therefore flat on every non-stressed day. A weekly
+    A known calm/mid label wins over an invalid (all-tied) signal, so the daily
+    book is flat on every non-stressed day. A weekly
     simulation of these targets only looks at the label on its rebalance days
     and drifts in between, so it can carry a stressed-day book into calm days.
     """
     labels = labels.reindex(weights.index)
-    out = weights.where(labels == "stressed", 0.0)
-    out.loc[weights.isna().any(axis=1) | labels.isna()] = np.nan
+    stressed = labels == "stressed"
+    out = weights.where(stressed, 0.0)
+    out.loc[(stressed & weights.isna().any(axis=1)) | labels.isna()] = np.nan
     return out
 
 
@@ -328,9 +330,15 @@ def nw_diff_tstat(x: pd.Series, a: pd.Series, b: pd.Series, lags: int = 10) -> f
 
 
 def regime_table(ret: pd.Series, labels: pd.Series, start=None, end=None) -> pd.DataFrame:
-    """Sharpe / mean / N / NW-t per regime (+ all days) inside [start, end]."""
+    """Sharpe / mean / N / NW-t per regime (+ all days) inside [start, end].
+
+    The stressed-minus-calm t-stat sees every trading day in the window
+    (unlabelled days, e.g. an excluded sub-period, enter with zero regressors),
+    so its HAC lags stay in trading days.
+    """
     r = ret.loc[start:end]
     lab = labels.reindex(r.index)
+    diff_t = nw_diff_tstat(r, lab == "stressed", lab == "calm")
     ok = r.notna() & lab.notna()
     r, lab = r[ok], lab[ok]
     rows = {}
@@ -339,7 +347,7 @@ def regime_table(ret: pd.Series, labels: pd.Series, start=None, end=None) -> pd.
         rows[g] = {"sharpe": sharpe(x), "mean_bps": x.mean() * 1e4, "n": int(len(x)),
                    "nw_t": nw_tstat(x)}
     out = pd.DataFrame(rows).T
-    out.loc["stressed-calm", "nw_t"] = nw_diff_tstat(r, lab == "stressed", lab == "calm")
+    out.loc["stressed-calm", "nw_t"] = diff_t
     out.loc["stressed-calm", "sharpe"] = out.loc["stressed", "sharpe"] - out.loc["calm", "sharpe"]
     out.loc["stressed-calm", "mean_bps"] = (out.loc["stressed", "mean_bps"]
                                             - out.loc["calm", "mean_bps"])
@@ -565,7 +573,7 @@ def write_outputs(res: dict, out_dir: str | Path) -> None:
     (out_dir / "charts").mkdir(exist_ok=True)
     (out_dir / "results").mkdir(exist_ok=True)
     for key in ("unconditional", "regime", "same_window", "concentration", "eras", "costs"):
-        res[key].round(4).to_csv(out_dir / "results" / f"{key}.csv")
+        res[key].to_csv(out_dir / "results" / f"{key}.csv")
     (out_dir / "results" / "data_manifest.json").write_text(
         json.dumps({**res["manifest"], "schemes": res["schemes"]}, indent=2) + "\n")
     for fn, name in ((chart_regimes, "sharpe_by_regime_scheme.png"),

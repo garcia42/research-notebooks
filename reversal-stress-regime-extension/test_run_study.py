@@ -275,6 +275,26 @@ def test_nw_diff_tstat_counts_lags_in_trading_days_not_retained_rows():
     vb = (xb.mean() / rs.nw_tstat(xb, lags=10)) ** 2
     expect = (xa.mean() - xb.mean()) / np.sqrt(va + vb)
     assert rs.nw_diff_tstat(x, a, b, lags=10) == pytest.approx(expect)
+    # the same through regime_table, with the gap days unlabelled (as when a
+    # sub-period such as 2008-09 is excluded): the gap must not be squeezed out
+    lab = pd.Series(np.where(a, "stressed", np.where(b, "calm", None)), dtype=object)
+    lab[lab.isna()] = np.nan
+    tab = rs.regime_table(x, lab)
+    assert tab.loc["stressed-calm", "nw_t"] == pytest.approx(expect)
+    assert tab.loc["stressed", "n"] == n and tab.loc["calm", "n"] == n
+
+
+def test_stressed_only_all_tied_calm_day_is_flat():
+    w, r = _frames(n=6)
+    w.iloc[2] = np.nan  # all signals tied on a calm day
+    lab = pd.Series(["stressed", "stressed", "calm", "calm", "stressed", "stressed"],
+                    index=w.index, dtype=object)
+    so = rs.stressed_only_weights(w, lab)
+    assert (so.iloc[2] == 0).all()
+    book = rs.simulate(so, r)
+    assert book["gross"].iloc[2] == 0.0
+    w.iloc[4] = np.nan  # all tied on a stressed day: unknown target, book drifts
+    assert rs.stressed_only_weights(w, lab).iloc[4].isna().all()
 
 
 def test_validate_prices_fails_closed():
@@ -321,7 +341,7 @@ def test_write_outputs_from_one_run(tmp_path):
     for f in ("sharpe_by_regime_scheme.png", "eras_and_costs.png"):
         assert (tmp_path / "charts" / f).stat().st_size > 10_000
     costs = pd.read_csv(tmp_path / "results" / "costs.csv", index_col=0)
-    pd.testing.assert_frame_equal(costs, res["costs"].round(4), check_dtype=False)
+    pd.testing.assert_frame_equal(costs, res["costs"], check_dtype=False)  # full precision: prose rounds once
 
 
 # ------------------------------------------------------------- notebook parity
